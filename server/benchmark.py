@@ -65,27 +65,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()    num_threads = int(sys.argv[3]) if len(sys.argv) > 3 else 8
-    ops_per_thread = int(sys.argv[4]) if len(sys.argv) > 4 else 5000
-
-    results = [0.0] * num_threads
-    threads = [
-        threading.Thread(target=worker, args=(host, port, ops_per_thread, f"t{i}_", results, i))
-        for i in range(num_threads)
-    ]
-
-    overall_start = time.perf_counter()
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    overall_elapsed = time.perf_counter() - overall_start
-
-    total_ops = num_threads * ops_per_thread * 2  # SET + GET each iteration
-    print(f"threads={num_threads} ops_per_thread={ops_per_thread} total_ops={total_ops}")
-    print(f"wall_time={overall_elapsed:.3f}s")
-    print(f"throughput={total_ops / overall_elapsed:,.0f} ops/sec")
-
-
-if __name__ == "__main__":
     main()
