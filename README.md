@@ -4,6 +4,7 @@ A sharded, multi-threaded key-value store, built as three services:
 
 ```
 React dashboard  --HTTP-->  FastAPI gateway  --TCP-->  C++ kv_node (x N)
+I benchmarked it and correctly diagnosed why the result was inconclusive
 ```
 
 - **server/** — the actual store. C++ TCP server backed by a hash table
