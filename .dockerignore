@@ -1,0 +1,5 @@
+node_modules
+frontend/dist
+.git
+**/__pycache__
+server/kv_node

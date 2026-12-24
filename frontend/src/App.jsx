@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
 
-// change this if the gateway isn't running locally
-const GATEWAY_URL = 'http://127.0.0.1:8000'
+// in the demo container the gateway serves this page, so same address.
+// npm run dev is on its own port, so it needs the full url
+const GATEWAY_URL = import.meta.env.DEV ? 'http://127.0.0.1:8000' : ''
 
 export default function App() {
   const [op, setOp] = useState('GET')
@@ -11,12 +12,18 @@ export default function App() {
   const [nodes, setNodes] = useState([])
   const [pinged, setPinged] = useState(null)
   const [loading, setLoading] = useState(false)
+  // null unless this is the demo server, so the kill buttons only show up there
+  const [keyCounts, setKeyCounts] = useState(null)
+  const [busy, setBusy] = useState(null)
+  const [checkResult, setCheckResult] = useState(null)
 
   const refreshHealth = useCallback(async () => {
     try {
       const res = await fetch(`${GATEWAY_URL}/health`)
       const data = await res.json()
       setNodes(data.nodes)
+      const keys = await fetch(`${GATEWAY_URL}/demo/keys`)
+      setKeyCounts(keys.ok ? await keys.json() : null)
     } catch {
       setNodes([])
     }
@@ -24,7 +31,7 @@ export default function App() {
 
   useEffect(() => {
     refreshHealth()
-    const interval = setInterval(refreshHealth, 4000)
+    const interval = setInterval(refreshHealth, 2000)
     return () => clearInterval(interval)
   }, [refreshHealth])
 
@@ -35,6 +42,31 @@ export default function App() {
 
   const pushLog = (entry) => {
     setLog((prev) => [entry, ...prev].slice(0, 100))
+  }
+
+  const demo = async (name, path, method = 'POST') => {
+    setBusy(name)
+    try {
+      const res = await fetch(`${GATEWAY_URL}/demo/${path}`, { method })
+      const data = await res.json()
+      await refreshHealth()
+      return res.ok ? data : null
+    } catch {
+      pushLog({ op: 'ERR', detail: 'gateway unreachable', node: '—', err: true })
+      return null
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const fill = async () => {
+    setCheckResult(null)
+    if (await demo('fill', 'fill')) pushLog({ op: 'SET', detail: '200 keys (demo0 to demo199)', node: 'all', err: false })
+  }
+
+  const check = async () => {
+    const data = await demo('check', 'check', 'GET')
+    if (data) setCheckResult(data)
   }
 
   const submit = async (e) => {
@@ -63,7 +95,7 @@ export default function App() {
           op,
           detail:
             op === 'SET' ? `${key} = ${value}` :
-            op === 'GET' ? `${key} → ${data.value}` :
+            op === 'GET' ? `${key} → ${data.value}${data.failover ? ' (primary down, used the replica)' : ''}` :
             `${key} removed`,
           node: nodeTag,
           err: false,
@@ -82,8 +114,34 @@ export default function App() {
     <div className="app">
       <div className="header">
         <h1><span className="prompt">$</span> kv-store / cluster console</h1>
-        <div className="subtitle">gateway :: {GATEWAY_URL.replace('http://', '')}</div>
+        <a className="subtitle" href="https://github.com/aditiakulk/KVStore-">code on github</a>
       </div>
+
+      {keyCounts && (
+        <div className="panel demo">
+          <p className="panel-title"><span className="dot" />try it</p>
+          <p className="demo-text">
+            These are 3 real C++ nodes and every key is saved on 2 of them. Load some keys, kill a
+            node, then read everything back.
+          </p>
+          <div className="demo-row">
+            <button onClick={fill} disabled={!!busy}>{busy === 'fill' ? 'loading...' : '1. load 200 keys'}</button>
+            <button
+              onClick={() => demo('kill', `nodes/${nodes.find((n) => n.status === 'up').node}/kill`)}
+              disabled={!!busy || !nodes.some((n) => n.status === 'up')}
+            >
+              2. kill a node
+            </button>
+            <button onClick={check} disabled={!!busy}>{busy === 'check' ? 'reading...' : '3. read them all back'}</button>
+          </div>
+          {checkResult && (
+            <p className={`check ${checkResult.found === checkResult.total ? 'ok' : 'bad'}`}>
+              {checkResult.found} of {checkResult.total} keys read back, {checkResult.failover} of them
+              from the replica ({checkResult.ms_per_read}ms per read)
+            </p>
+          )}
+        </div>
+      )}
 
       <div className="layout">
         <div className="panel">
@@ -122,9 +180,8 @@ export default function App() {
           </div>
 
           <p className="hint">
-            Talks to the FastAPI gateway at <code>{GATEWAY_URL}</code>, which
-            routes each key to the C++ node that owns it and relays the raw
-            TCP response back as JSON.
+            Goes to a FastAPI gateway, which finds the nodes that own the key on a hash ring and
+            talks to them over TCP.
           </p>
         </div>
 
@@ -135,15 +192,27 @@ export default function App() {
             {nodes.map((n) => (
               <div className="node-card" key={n.node}>
                 <div className={`ping ${pinged === n.node ? 'active' : ''}`} />
-                <span className="addr">{n.node}</span>
+                <span className="addr">
+                  {n.node}
+                  {keyCounts && n.status === 'up' && <small>{keyCounts[n.node] ?? 0} keys</small>}
+                </span>
                 <span className={`status ${n.status}`}>{n.status}</span>
+                {keyCounts && (
+                  <button
+                    className="quiet"
+                    disabled={!!busy}
+                    onClick={() => demo('node', `nodes/${n.node}/${n.status === 'up' ? 'kill' : 'start'}`)}
+                  >
+                    {n.status === 'up' ? 'kill' : 'restart'}
+                  </button>
+                )}
               </div>
             ))}
           </div>
           <p className="hint">
-            Single node today — add entries to <code>NODES</code> in
-            gateway.py once you stand up more <code>kv_node</code> instances,
-            and requests will start distributing across them.
+            Nodes only keep data in memory, so a killed one comes back empty. The gateway notices
+            and copies its keys back from the other nodes.
+            {keyCounts && ' Killed nodes restart on their own after a minute.'}
           </p>
         </div>
       </div>

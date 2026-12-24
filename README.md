@@ -88,9 +88,22 @@ npm install
 npm run dev
 ```
 
-or run the whole thing with docker:
+or run the whole cluster with docker:
 ```
 docker compose -f docker/docker-compose.yml up --build
+```
+
+**the demo** (3 nodes you can kill from the dashboard, all in one container):
+```
+docker build -t kvstore . && docker run -p 8000:8000 kvstore
+```
+then open http://localhost:8000. `render.yaml` deploys the same thing to
+render.com.
+
+**tests** (starts real nodes and kills them):
+```
+pip install -r gateway/requirements-dev.txt
+pytest gateway/tests
 ```
 
 ## todo
@@ -102,19 +115,18 @@ docker compose -f docker/docker-compose.yml up --build
       across nodes isn't perfectly even even with 150+ vnodes (~5pts off
       33/33/33 in testing) — that's a real property of consistent
       hashing, not a bug, worth knowing if this comes up in interviews
-- [x] replication — SET writes to primary + (REPLICATION_FACTOR - 1)
-      next nodes on the ring (default RF=2). GET tries primary first,
-      falls back to replicas if it's down. tested by killing the
-      primary mid-run and confirming GET still returns the right value
-      from the replica. best-effort only -- if a replica write fails
-      after the primary succeeds, we don't retry/reconcile, just
-      report which replicas got it. real read-repair / hinted handoff
-      is more than this project needs but worth knowing it's the gap
+- [x] replication — SET writes to every node that owns the key (default 2).
+      GET tries the primary first and falls back to the replica if it's
+      down. when a node comes back empty, the gateway copies its keys back
+      from the others. `server/failover_bench.py` measures all of this
+- [ ] versions on values. if a node is cut off but doesn't restart, it can
+      come back with old values and the gateway can't tell which copy is
+      newer. a delete during a resync has the same problem
 - [x] benchmark the padding difference on real multi-core hardware --
       see "results" above. kv_node itself showed no difference (TCP/
       Python overhead dominates at this scale), isolated demo showed
       ~46x. both results are informative, wrote up why
-- [ ] deploy the compose setup somewhere (EC2 free tier / fly.io)
+- [x] one-container demo that can be deployed (`Dockerfile`, `render.yaml`)
 
 ## layout
 ```
@@ -122,26 +134,9 @@ kvstore/
 ├── server/
 │   ├── src/                    C++ node -- striped hash table + TCP server
 │   ├── false_sharing_demo.cpp  isolated cache-line contention demo
-│   └── benchmark.py            load generator for kv_node
-├── gateway/      FastAPI routing layer + consistent hash ring
-├── frontend/     React dashboard
-└── docker/       compose file for running the whole cluster
-```
-      nodes, so adding/removing a node doesn't reshuffle every key)
-- [ ] replication — write to next node in the ring too, so one node
-      dying doesn't lose data
-- [ ] actually benchmark the padding difference on a real multi-core
-      machine (tested this on a 1-core sandbox while building it, no
-      difference showed up for obvious reasons — need real hardware).
-      `perf stat -e cache-misses,cache-references` for a real number
-      instead of just wall clock
-- [ ] deploy the compose setup somewhere (EC2 free tier / fly.io)
-
-## layout
-```
-kvstore/
-├── server/       C++ node — striped hash table + TCP server
-├── gateway/      FastAPI routing layer
+│   ├── benchmark.py            load generator for kv_node
+│   └── failover_bench.py       kills nodes and counts lost reads
+├── gateway/      FastAPI routing layer + consistent hash ring, demo.py runs the demo
 ├── frontend/     React dashboard
 └── docker/       compose file for running the whole cluster
 ```
