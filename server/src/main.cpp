@@ -44,6 +44,16 @@ void handle_client(int client_fd, StripedHashMap& store) {
                     store.set(cmd.key, cmd.value);
                     response = "+OK\n";
                     break;
+                case Command::Type::ADD:
+                    store.set_if_missing(cmd.key, cmd.value);
+                    response = "+OK\n";
+                    break;
+                case Command::Type::DUMP:
+                    store.for_each([&](const std::string& key, const std::string& value) {
+                        response += key + " " + value + "\n";
+                    });
+                    response += "+OK\n";
+                    break;
                 case Command::Type::GET: {
                     auto val = store.get(cmd.key);
                     response = val ? ("+" + *val + "\n") : "-NOTFOUND\n";
@@ -55,7 +65,16 @@ void handle_client(int client_fd, StripedHashMap& store) {
                 default:
                     response = "-ERR unknown command\n";
             }
-            write(client_fd, response.c_str(), response.size());
+            // a big DUMP doesn't always go out in one write
+            size_t sent = 0;
+            while (sent < response.size()) {
+                ssize_t w = write(client_fd, response.data() + sent, response.size() - sent);
+                if (w <= 0) {
+                    close(client_fd);
+                    return;
+                }
+                sent += w;
+            }
         }
     }
     close(client_fd);
@@ -67,6 +86,8 @@ int main(int argc, char** argv) {
 
     signal(SIGINT, handle_signal);
     signal(SIGTERM, handle_signal);
+    // writing to a client that already hung up kills the whole process by default
+    signal(SIGPIPE, SIG_IGN);
 
     StripedHashMap store(num_stripes);
 

@@ -34,6 +34,23 @@ public:
         return it->second;
     }
 
+    // only sets the key if it isn't there. check and write happen under one lock,
+    // so a resync can't overwrite a newer value that came in at the same time
+    void set_if_missing(const std::string& key, const std::string& value) {
+        Stripe& s = stripe_for(key);
+        std::unique_lock lock(s.mutex);
+        s.data.emplace(key, value);
+    }
+
+    // locks one stripe at a time so writes to the others keep going
+    template <typename Fn>
+    void for_each(Fn fn) {
+        for (auto& s : stripes_) {
+            std::shared_lock lock(s.mutex);
+            for (auto& [key, value] : s.data) fn(key, value);
+        }
+    }
+
     bool remove(const std::string& key) {
         Stripe& s = stripe_for(key);
         std::unique_lock lock(s.mutex);
