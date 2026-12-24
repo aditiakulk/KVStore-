@@ -1,0 +1,7 @@
+# lets render.com set the demo up straight from this repo
+services:
+  - type: web
+    name: kvstore-demo
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
